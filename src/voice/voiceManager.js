@@ -1,6 +1,7 @@
 import { getVoiceConnection, joinVoiceChannel, VoiceConnectionStatus } from '@discordjs/voice';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { logger } from '../utils/logger.js';
+import { recordVoiceReconnectStart, recordVoiceStateChange } from '../utils/performanceMonitor.js';
 
 const READY_TIMEOUT_MS = 15_000;
 const RECOVERY_WINDOW_MS = 5_000;
@@ -12,7 +13,14 @@ const desiredChannels = new Map();
 const managedConnections = new Set();
 const intentionalDestroyConnections = new WeakSet();
 const reconnectTimers = new Map();
+const readyListeners = new Set();
 let shuttingDown = false;
+
+// Called with the live connection every time a guild's voice connection becomes ready,
+// including after a reconnect that replaced the previous connection.
+export function onVoiceReady(listener) {
+  readyListeners.add(listener);
+}
 
 export function getGuildVoiceConnection(guildId) {
   return getVoiceConnection(guildId);
@@ -20,6 +28,12 @@ export function getGuildVoiceConnection(guildId) {
 
 function shouldStopReconnect(guildId) {
   return shuttingDown || manuallyDisconnectedGuilds.has(guildId);
+}
+
+function keepVoiceConnected(guildId) {
+  return process.env.AUTO_JOIN?.trim().toLowerCase() === 'true'
+    && process.env.GUILD_ID?.trim() === guildId
+    && Boolean(process.env.VOICE_CHANNEL_ID?.trim());
 }
 
 function cancelReconnectDelay(guildId) {
@@ -67,9 +81,15 @@ function attachConnectionHandlers(connection, channel) {
 
   connection.on('stateChange', (oldState, newState) => {
     logger.info(`[Voice Debug] ${oldState.status} -> ${newState.status}`);
+    const wasPreviouslyReady = wasReady;
+    recordVoiceStateChange(guildId, oldState.status, newState.status, wasPreviouslyReady);
 
     if (newState.status === VoiceConnectionStatus.Ready) {
       wasReady = true;
+      if (oldState.status !== VoiceConnectionStatus.Ready) {
+        const currentChannel = channel.guild.channels.cache.get(connection.joinConfig.channelId) ?? channel;
+        for (const listener of readyListeners) listener(connection, currentChannel);
+      }
     }
 
     if (newState.status === VoiceConnectionStatus.Disconnected && 'closeCode' in newState) {
@@ -225,39 +245,39 @@ async function waitForConnectionReady(connection, timeout) {
   });
 }
 
-async function recoverConnection(connection) {
-  const guildId = connection.joinConfig.guildId;
+async function recoverConnection(connection, guildId = connection.joinConfig.guildId) {
   if (reconnectingGuilds.has(guildId) || shouldStopReconnect(guildId)) {
     return;
   }
 
   reconnectingGuilds.add(guildId);
+  recordVoiceReconnectStart(guildId);
   logger.warn('[Voice] Connection lost');
   logger.info('[Voice] Waiting for automatic recovery...');
 
   try {
-    if (await waitForConnectionReady(connection, RECOVERY_WINDOW_MS)) {
+    if (connection && await waitForConnectionReady(connection, RECOVERY_WINDOW_MS)) {
       logger.info('[Voice] Connection recovered');
       return;
     }
 
-    for (let index = 0; index < RECONNECT_DELAYS_MS.length; index += 1) {
+    for (let index = 0; index < RECONNECT_DELAYS_MS.length || keepVoiceConnected(guildId); index += 1) {
       if (shouldStopReconnect(guildId)) {
         return;
       }
 
       const attempt = index + 1;
-      await waitBeforeReconnect(guildId, RECONNECT_DELAYS_MS[index]);
+      await waitBeforeReconnect(guildId, RECONNECT_DELAYS_MS[Math.min(index, RECONNECT_DELAYS_MS.length - 1)]);
       if (shouldStopReconnect(guildId)) {
         return;
       }
 
-      if (connection.state.status === VoiceConnectionStatus.Ready) {
+      if (connection?.state.status === VoiceConnectionStatus.Ready) {
         logger.info('[Voice] Connection recovered');
         return;
       }
 
-      logger.warn(`[Voice] Reconnect attempt ${attempt}/${RECONNECT_DELAYS_MS.length}`);
+      logger.warn(`[Voice] Reconnect attempt ${attempt}`);
 
       try {
         let currentConnection = getVoiceConnection(guildId);
@@ -277,7 +297,7 @@ async function recoverConnection(connection) {
         }
 
         currentConnection ??= getVoiceConnection(guildId);
-        if (currentConnection === connection && currentConnection.state.status !== VoiceConnectionStatus.Destroyed) {
+        if (currentConnection && currentConnection === connection && currentConnection.state.status !== VoiceConnectionStatus.Destroyed) {
           if (currentConnection.state.status === VoiceConnectionStatus.Disconnected) {
             if (
               currentConnection.rejoin()
@@ -329,20 +349,9 @@ export async function joinChannel(channel) {
 
   if (currentConnection?.joinConfig.channelId === channel.id) {
     if (await waitForConnectionReady(currentConnection, READY_TIMEOUT_MS)) {
-    if (
-      shouldStopReconnect(guildId)
-      || getVoiceConnection(guildId) !== currentConnection
-      || currentConnection.state.status !== VoiceConnectionStatus.Ready
-    ) {
-      throw new Error('Voice connection was cancelled before becoming ready');
-    }
-
-    desiredChannels.set(guildId, {
-      guild: channel.guild,
-      channelId: channel.id,
-      channelName: channel.name,
-    });
-      manuallyDisconnectedGuilds.delete(guildId);
+      if (shouldStopReconnect(guildId) || getVoiceConnection(guildId) !== currentConnection) {
+        throw new Error('Voice connection was cancelled before becoming ready');
+      }
       return currentConnection;
     }
 
@@ -355,6 +364,7 @@ export async function joinChannel(channel) {
   }
 
   logger.info(`[Voice] Joining: ${channel.name}`);
+  desiredChannels.set(guildId, { guild: channel.guild, channelId: channel.id, channelName: channel.name });
 
   try {
     return await createConnection(channel);
@@ -365,6 +375,7 @@ export async function joinChannel(channel) {
     }
 
     logger.error(`[Voice] Failed to connect: ${error.message}`);
+    if (keepVoiceConnected(guildId)) void recoverConnection(null, guildId);
     throw error;
   }
 }

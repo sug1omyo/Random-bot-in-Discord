@@ -4,7 +4,10 @@ import { loadCommands } from './loaders/commandLoader.js';
 import { loadEvents } from './loaders/eventLoader.js';
 import { logger } from './utils/logger.js';
 import { initializePlayer } from './music/player.js';
+import { shutdownNowPlayingNotifier } from './music/nowPlayingNotifier.js';
 import { shutdownVoiceConnections } from './voice/voiceManager.js';
+import { shutdownAutoDelete } from './utils/autoDelete.js';
+import { stopPerformanceMonitor } from './utils/performanceMonitor.js';
 
 process.on('unhandledRejection', (reason) => {
   const error = reason instanceof Error ? reason : new Error(String(reason));
@@ -17,7 +20,7 @@ process.on('uncaughtException', (error) => {
 });
 
 process.on('warning', (warning) => {
-  logger.warn(`[Process] Warning: ${warning.message}${process.env.MUSIC_DEBUG?.trim().toLowerCase() === 'true' && warning.stack ? `\n${warning.stack}` : ''}`);
+  logger.warn(`[Process WARN] ${warning.name}: ${warning.message}${process.env.MUSIC_DEBUG?.trim().toLowerCase() === 'true' && warning.stack ? `\n${warning.stack}` : ''}`);
 });
 
 const token = process.env.DISCORD_TOKEN;
@@ -36,13 +39,14 @@ logger.info('Bot starting');
 
 await loadCommands(client.commands);
 await loadEvents(client);
-await initializePlayer(client);
+const player = await initializePlayer(client);
 
 try {
   await client.login(token);
 } catch (error) {
   logger.error(`[Discord] Login failed: ${error.message}`);
   client.destroy();
+  await player.destroy();
   process.exitCode = 1;
 }
 
@@ -55,8 +59,12 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 
     shutdownStarted = true;
     logger.info(`[Process] ${signal} received; shutting down`);
-    shutdownVoiceConnections();
-    client.destroy();
-    process.exitCode = 0;
+    void shutdownNowPlayingNotifier().finally(async () => {
+      shutdownAutoDelete();
+      stopPerformanceMonitor();
+      shutdownVoiceConnections();
+      client.destroy();
+      await player.destroy();
+    });
   });
 }

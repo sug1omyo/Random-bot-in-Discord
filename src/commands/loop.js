@@ -1,6 +1,7 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { QueueRepeatMode } from 'discord-player';
 import { getGuildQueue } from '../music/musicManager.js';
+import { refreshNowPlayingNotification } from '../music/nowPlayingNotifier.js';
 import { logMusicError } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -53,6 +54,7 @@ export async function execute(interaction) {
     }
 
     queue.setRepeatMode(repeatMode);
+    await refreshNowPlayingNotification(queue);
     await interaction.reply({
       content: `🔁 Đã đặt chế độ lặp: **${modeValue}**`,
       flags: MessageFlags.Ephemeral,

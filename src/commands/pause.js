@@ -1,5 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { debugQueue, getGuildQueue } from '../music/musicManager.js';
+import { debugQueue, getExistingGuildQueue } from '../music/musicManager.js';
 import { isMusicDebugEnabled, logMusicError, logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -32,11 +32,11 @@ export async function execute(interaction) {
     if (isMusicDebugEnabled()) {
       logger.info('[Music Debug] /pause START');
     }
-    const queue = await getGuildQueue(interaction.guild, userChannel);
+    const queue = getExistingGuildQueue(interaction.guildId, userChannel);
     if (isMusicDebugEnabled()) {
       debugQueue(queue, 'PAUSE INSPECTION');
     }
-    if (!queue.currentTrack || !queue.isPlaying()) {
+    if (!queue?.currentTrack || !queue.isPlaying()) {
       await interaction.reply({
         content: 'ℹ️ Hiện không có nhạc nào đang phát.',
         flags: MessageFlags.Ephemeral,

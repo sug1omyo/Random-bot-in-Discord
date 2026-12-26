@@ -1,7 +1,13 @@
 import ffmpegPath from 'ffmpeg-static';
 import { GuildQueueEvent, Player } from 'discord-player';
-import { YoutubeExtractor } from 'discord-player-youtubei';
-import { isMusicDebugEnabled, logMusicError, logger } from '../utils/logger.js';
+import { joinChannel } from '../voice/voiceManager.js';
+import { isMusicDebugEnabled, logger } from '../utils/logger.js';
+import {
+  cleanupGuildPerformance,
+  recordStreamError,
+  recordTrackStart,
+  sanitizeDiagnosticText,
+} from '../utils/performanceMonitor.js';
 
 let playerInstance = null;
 
@@ -19,28 +25,33 @@ export async function initializePlayer(client) {
   logger.info('[Music] Initializing Discord Player...');
 
   playerInstance = new Player(client);
+  // Reuse the managed voice connection instead of discord-player v6's transport.
+  playerInstance.voiceUtils.join = (channel) => joinChannel(channel);
+
+  // Handling this event replaces the default handler, which deletes the whole queue whenever the
+  // bot leaves a channel. voiceManager reconnects and musicManager resumes the queue instead.
+  playerInstance.events.on(GuildQueueEvent.VoiceStateUpdate, () => {});
 
   const musicDebug = process.env.MUSIC_DEBUG?.trim().toLowerCase() === 'true';
   if (musicDebug) {
     playerInstance.on('debug', (message) => {
-      logger.info(`[Music] Debug: ${message}`);
+      logger.info(`[Music] Debug: ${sanitizeDiagnosticText(message)}`);
     });
   }
 
   playerInstance.on('error', (error) => {
-    logMusicError('Player error', error);
+    recordStreamError(null, 'Discord Player', error);
   });
 
   playerInstance.events.on(GuildQueueEvent.PlayerStart, (_queue, track) => {
+    recordTrackStart(_queue.guild.id, track);
     if (!isMusicDebugEnabled()) {
       return;
     }
     const title = track?.title ?? track?.cleanTitle ?? 'unknown track';
     logger.info(`[Music Event] PlayerStart: ${title}`);
     logger.info(`[Music Queue] Current: ${_queue.currentTrack?.title ?? 'none'}`);
-    const upcoming = _queue.tracks.toArray().map((queuedTrack) => queuedTrack.title);
-    logger.info(`[Music Queue] Upcoming count: ${upcoming.length}`);
-    logger.info(`[Music Queue] Upcoming: ${upcoming.join(' | ') || 'none'}`);
+    logger.info(`[Music Queue] Upcoming count: ${_queue.tracks.size}`);
   });
 
   playerInstance.events.on(GuildQueueEvent.PlayerFinish, (queue, track) => {
@@ -48,8 +59,7 @@ export async function initializePlayer(client) {
     if (isMusicDebugEnabled()) {
       logger.info(`[Music Event] PlayerFinish: ${title}`);
       logger.info(`[Music Queue] Current after finish: ${queue.currentTrack?.title ?? 'none'}`);
-      const upcoming = queue.tracks.toArray().map((queuedTrack) => queuedTrack.title);
-      logger.info(`[Music Queue] Upcoming after finish: ${upcoming.length} [${upcoming.join(' | ') || 'none'}]`);
+      logger.info(`[Music Queue] Upcoming after finish: ${queue.tracks.size}`);
     }
   });
 
@@ -66,14 +76,13 @@ export async function initializePlayer(client) {
       return;
     }
     const current = queue.currentTrack?.title ?? 'none';
-    const upcoming = queue.tracks.toArray().map((track) => track.title);
     logger.info('[Music Event] EmptyQueue');
     logger.info(`[Music Queue] Current: ${current}`);
-    logger.info(`[Music Queue] Upcoming count: ${upcoming.length}`);
-    logger.info(`[Music Queue] Upcoming: ${upcoming.join(' | ') || 'none'}`);
+    logger.info(`[Music Queue] Upcoming count: ${queue.tracks.size}`);
   });
 
   playerInstance.events.on(GuildQueueEvent.QueueDelete, (queue) => {
+    cleanupGuildPerformance(queue.guild.id);
     if (isMusicDebugEnabled()) {
       logger.warn(`[Music Queue] QueueDelete emitted for guild ${queue.guild.id}`);
     }
@@ -81,29 +90,13 @@ export async function initializePlayer(client) {
 
   playerInstance.events.on(GuildQueueEvent.PlayerError, (_queue, error, track) => {
     const title = track?.title ?? track?.cleanTitle ?? 'unknown track';
-    logMusicError(`PlayerError while playing ${title}`, error);
+    recordStreamError(_queue.guild.id, 'Discord Player', error, title);
   });
 
-  playerInstance.events.on(GuildQueueEvent.Error, (_queue, error) => {
-    logMusicError('Error event', error);
+  playerInstance.events.on(GuildQueueEvent.Error, (queue, error) => {
+    recordStreamError(queue.guild.id, 'Discord Player Queue', error);
   });
 
-  playerInstance.extractors.on('error', (_context, extractor, error) => {
-    logMusicError(`Extractor ${extractor.identifier}`, error);
-  });
-
-  logger.info('[Music] Loading extractors...');
-  const loadResult = await playerInstance.extractors.loadDefault((extractorName) => extractorName !== 'YouTubeExtractor');
-
-  if (!loadResult?.success) {
-    const message = loadResult?.error?.message ?? 'Unknown extractor error';
-    logger.error(`[Music] Failed to load extractors: ${message}`);
-    throw new Error(message);
-  }
-
-  await playerInstance.extractors.register(YoutubeExtractor, {});
-  logger.info(`[Music] YouTube extractor registered: ${YoutubeExtractor.identifier}`);
-  logger.info('[Music] Extractors loaded');
   logger.info('[Music] Player initialized');
 
   return playerInstance;

@@ -4,7 +4,8 @@ import { isMusicDebugEnabled, logMusicError, logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
   .setName('queue')
-  .setDescription('Xem danh sách nhạc đang chờ');
+  .setDescription('Xem danh sách nhạc đang chờ theo trang')
+  .addIntegerOption((option) => option.setName('page').setDescription('Số trang').setMinValue(1));
 
 export async function execute(interaction) {
   if (!interaction.inGuild()) {
@@ -37,14 +38,22 @@ export async function execute(interaction) {
     }
     const currentTrack = queue?.currentTrack;
     const allUpcoming = queue?.tracks.toArray() ?? [];
-    const upcoming = allUpcoming.slice(0, 10);
+    const page = interaction.options.getInteger('page') ?? 1;
+    const pageSize = 10;
+    const pageCount = Math.max(1, Math.ceil(allUpcoming.length / pageSize));
+    const offset = (page - 1) * pageSize;
+    if (page > pageCount) {
+      await interaction.reply({ content: `Hàng chờ có ${pageCount} trang.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const upcoming = allUpcoming.slice(offset, offset + pageSize);
 
     let message = '📋 Hàng chờ nhạc:\n';
     if (currentTrack) {
-      message += `🎵 Đang phát: **${currentTrack.title}** — ${toDisplayDuration(currentTrack.duration ?? currentTrack.durationMS ?? 'N/A')}\n`;
+      message += `🎵 Đang phát: **${currentTrack.title.slice(0, 120)}** · ${toDisplayDuration(currentTrack.duration)}\n`;
     } else if (allUpcoming.length) {
       const queuedNext = allUpcoming[0];
-      message += `🎵 Queue đang có bài sắp phát: **${queuedNext.title}**\n`;
+      message += `🎵 Bài tiếp theo: **${queuedNext.title.slice(0, 120)}**\n`;
     } else {
       message += '🎵 Không có bài nào đang phát.\n';
     }
@@ -52,12 +61,14 @@ export async function execute(interaction) {
     if (!allUpcoming.length) {
       message += 'Queue hiện tại đang trống.';
     } else {
-      message += upcoming.map((track, index) => `${index + 1}. ${track.title}`).join('\n');
+      message += `Trang ${page}/${pageCount} · ${allUpcoming.length} bài đang chờ\n`;
+      message += upcoming.map((track, index) => `${offset + index + 1}. ${track.title.slice(0, 120)}`).join('\n');
     }
 
     await interaction.reply({
       content: message,
       flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
     });
   } catch (error) {
     logMusicError('/queue', error);

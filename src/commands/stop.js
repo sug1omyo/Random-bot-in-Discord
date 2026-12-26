@@ -1,5 +1,9 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { getExistingGuildQueue } from '../music/musicManager.js';
+import { getExistingGuildQueue, resetQueueState } from '../music/musicManager.js';
+import {
+  endNowPlayingSession,
+  markNowPlayingSessionStopped,
+} from '../music/nowPlayingNotifier.js';
 import { logMusicError } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -38,8 +42,9 @@ export async function execute(interaction) {
       return;
     }
 
-    queue.node.stop();
-    queue.clear();
+    markNowPlayingSessionStopped(interaction.guildId);
+    resetQueueState(interaction.guildId);
+    await endNowPlayingSession(interaction.guildId, 'stop');
 
     await interaction.reply({
       content: '⏹️ Đã dừng nhạc. Bot vẫn ở trong Voice Channel.',

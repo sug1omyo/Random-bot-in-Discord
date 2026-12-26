@@ -1,4 +1,4 @@
-import { ChannelType, PermissionFlagsBits } from 'discord.js';
+import { ChannelType } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { getGuildVoiceConnection, joinChannel } from './voiceManager.js';
 
@@ -44,18 +44,6 @@ export async function autoJoin(client) {
     if (currentConnection?.joinConfig.channelId === channel.id) {
       logger.info('[Voice] Already connected to configured channel');
       await joinChannel(channel);
-      return;
-    }
-
-    const botMember = guild.members.me ?? await guild.members.fetchMe();
-    const permissions = channel.permissionsFor(botMember);
-    const requiredPermissions = [
-      PermissionFlagsBits.ViewChannel,
-      PermissionFlagsBits.Connect,
-    ];
-
-    if (!permissions?.has(requiredPermissions)) {
-      logger.warn(`[Voice] Missing permission to join channel: ${channel.name}`);
       return;
     }
 

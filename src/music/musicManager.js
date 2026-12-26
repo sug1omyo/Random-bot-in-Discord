@@ -1,115 +1,212 @@
-import { getGuildVoiceConnection, joinChannel } from '../voice/voiceManager.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { AudioPlayerStatus, createAudioPlayer, VoiceConnectionStatus } from '@discordjs/voice';
+import { GuildQueueEvent, QueueRepeatMode } from 'discord-player';
+import { getGuildVoiceConnection, joinChannel, onVoiceReady } from '../voice/voiceManager.js';
 import { getPlayer } from './player.js';
+import { LibraryError, MAX_QUEUE_TRACKS, openLibraryStream } from './localLibrary.js';
+import { isYouTubeReachable, openYouTubeStream } from './youtube.js';
 import { isMusicDebugEnabled, logger } from '../utils/logger.js';
+import {
+  isPerformanceMonitorEnabled,
+  observeQueueDispatcher,
+  recordStreamError,
+  sanitizeDiagnosticText,
+} from '../utils/performanceMonitor.js';
+
+const MAX_OPEN_ATTEMPTS = 3;
+const MAX_FAILURES_IN_A_ROW = 5;
+const OFFLINE_CHECK_MS = 5_000;
 
 const loggedDispatchers = new WeakSet();
-const queueTransitionDispatchers = new WeakSet();
+const latestRequests = new WeakMap();
+const openedStreams = new WeakMap();
 
-function attachDispatcherDiagnostics(queue) {
-  if (!queue.dispatcher) {
-    return;
+async function openStream(track, isLatest) {
+  if (track.source !== 'youtube') return openLibraryStream(track);
+
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await openYouTubeStream(track);
+    } catch (error) {
+      if (error instanceof LibraryError || !isLatest()) throw error;
+
+      if (!await isYouTubeReachable()) {
+        logger.warn('[Music] YouTube is unreachable; keeping the queue until the network returns');
+        while (isLatest() && !await isYouTubeReachable()) await delay(OFFLINE_CHECK_MS);
+        attempt = 0;
+      } else if (attempt >= MAX_OPEN_ATTEMPTS) {
+        throw error;
+      } else {
+        await delay(attempt * 2_000);
+      }
+    }
   }
+}
 
-  const dispatcher = queue.dispatcher;
+// Opens the audio before handing a track to discord-player. Its own play() drops a track on the
+// first error, keeps a failed track as the current one, and lets a slow load start after /stop.
+function managePlayback(queue) {
+  const startTrack = queue.node.play.bind(queue.node);
 
-  if (!queueTransitionDispatchers.has(dispatcher)) {
-    queueTransitionDispatchers.add(dispatcher);
-    dispatcher.on('finish', (resource) => {
-      const finishedTitle = resource?.metadata?.title ?? 'unknown track';
-      if (isMusicDebugEnabled()) {
-        logger.info(`[Music Dispatcher] finish: ${finishedTitle}`);
+  queue.node.play = async (requestedTrack, options = {}) => {
+    const request = {};
+    latestRequests.set(queue, request);
+    const isLatest = () => !queue.deleted && latestRequests.get(queue) === request;
+
+    let startOptions = options;
+    let failures = 0;
+    let track = requestedTrack ?? queue.tracks.dispatch();
+    while (track) {
+      queue.__current = track;
+      let stream;
+      try {
+        stream = await openStream(track, isLatest);
+      } catch (error) {
+        if (!isLatest()) return;
+        recordStreamError(queue.guild.id, 'Track stream', error, track.title);
+        // /seek and /previous load while a song is playing, which simply continues.
+        if (queue.isPlaying()) throw error;
+
+        if (!(error instanceof LibraryError)) failures += 1;
+        if (failures >= MAX_FAILURES_IN_A_ROW) {
+          logger.error(`[Music] Stopped after ${failures} failures in a row; /resume continues the queue`);
+          break;
+        }
+        startOptions = {};
+        track = queue.tracks.dispatch();
+        continue;
       }
 
-      setImmediate(() => {
-        const entry = queue.tasksQueue.acquire();
-        void entry.getTask()
-          .then(async () => {
-            if (queue.deleted || queue.dispatcher !== dispatcher) {
-              return;
-            }
+      if (!isLatest()) {
+        stream.destroy();
+        return;
+      }
+      openedStreams.set(track, stream);
+      await startTrack(track, { ...startOptions, queue: false });
+      return;
+    }
 
-            const currentTitle = queue.currentTrack?.title ?? 'none';
-            const upcomingCount = queue.tracks.size;
-            if (isMusicDebugEnabled()) {
-              logger.info('[Music Queue] Advance requested: dispatcher-finish');
-              logger.info(`[Music Queue] Current: ${currentTitle}`);
-              logger.info(`[Music Queue] Upcoming: ${upcomingCount}`);
-              logger.info(`[Music Queue] Playing: ${queue.isPlaying()}`);
-              logger.info(`[Music Queue] Idle: ${queue.node.isIdle()}`);
-            }
+    queue.__current = null;
+    queue.emit(GuildQueueEvent.EmptyQueue, queue);
+  };
+}
 
-            if (upcomingCount === 0 || queue.isPlaying()) {
-              if (isMusicDebugEnabled() && upcomingCount === 0) {
-                logger.info('[Music Queue] Dispatcher finish -> queue empty');
-              }
-              return;
-            }
-
-            if (isMusicDebugEnabled()) {
-              logger.info('[Music Queue] Dispatcher finish -> advancing with queue.node.play()');
-            }
-
-            await queue.node.play();
-
-            if (isMusicDebugEnabled()) {
-              logger.info(`[Music Queue] Native transition started: ${queue.currentTrack?.title ?? 'unknown'}`);
-              logger.info(`[Music Queue] Upcoming after transition: ${queue.tracks.size}`);
-            }
-          })
-          .catch((error) => {
-            logger.error(`[Music Queue] Dispatcher transition failed: ${error?.stack ?? error}`);
-          })
-          .finally(() => {
-            queue.tasksQueue.release();
-          });
-      });
-    });
-  }
-
-  if (!isMusicDebugEnabled() || loggedDispatchers.has(dispatcher)) {
-    return;
-  }
-  loggedDispatchers.add(dispatcher);
-
-  dispatcher.on('debug', (message) => {
-    logger.info(`[Music Dispatcher] ${message}`);
-  });
-  dispatcher.on('error', (error) => {
-    logger.error(`[Music Dispatcher] error: ${error.message}`);
-  });
-  dispatcher.on('start', (resource) => {
-    logger.info(`[Music Dispatcher] start: ${resource.metadata?.title ?? 'unknown track'}`);
-  });
-  dispatcher.audioPlayer.on('stateChange', (oldState, newState) => {
-    logger.info(`[Music Audio] ${oldState.status} -> ${newState.status}`);
-  });
-  dispatcher.audioPlayer.on('error', (error) => {
-    logger.error(`[Music Audio] error: ${error.message}`);
+function startPlayback(queue) {
+  queue.node.play().catch((error) => {
+    recordStreamError(queue.guild.id, 'Playback start', error, queue.currentTrack?.title);
   });
 }
 
-export function debugQueue(queue, label, exists = Boolean(queue)) {
-  if (!isMusicDebugEnabled()) {
-    return;
+function attachDispatcherDiagnostics(queue) {
+  const { dispatcher } = queue;
+  if (!dispatcher) return;
+
+  observeQueueDispatcher(queue);
+  if (!isMusicDebugEnabled() || loggedDispatchers.has(dispatcher)) return;
+  loggedDispatchers.add(dispatcher);
+
+  dispatcher.on('debug', (message) => {
+    logger.info(`[Music Dispatcher] ${sanitizeDiagnosticText(message)}`);
+  });
+  if (!isPerformanceMonitorEnabled()) {
+    dispatcher.audioPlayer.on('stateChange', (oldState, newState) => {
+      logger.info(`[Music Audio] ${oldState.status} -> ${newState.status}`);
+    });
+  }
+}
+
+async function createDispatcher(queue, voiceChannel) {
+  const connection = await joinChannel(voiceChannel);
+  const lifecycleEvents = [VoiceConnectionStatus.Disconnected, VoiceConnectionStatus.Destroyed];
+  const existing = new Map(lifecycleEvents.map((event) => [event, connection.listeners(event)]));
+  await queue.connect(voiceChannel, { audioPlayer: createAudioPlayer(), timeout: 15_000 });
+
+  // voiceManager owns reconnecting. Without this the library ends the song when voice drops.
+  for (const [event, listeners] of existing) {
+    for (const listener of connection.listeners(event)) {
+      if (!listeners.includes(listener)) connection.off(event, listener);
+    }
   }
 
-  const current = queue?.currentTrack?.title ?? 'none';
-  const upcoming = queue?.tracks.toArray().map((track) => track.title) ?? [];
-  logger.info(`[Music Queue] ${label}`);
-  logger.info(`[Music Queue] Exists: ${exists}`);
-  logger.info(`[Music Queue] Current: ${current}`);
-  logger.info(`[Music Queue] Upcoming count: ${upcoming.length}`);
-  logger.info(`[Music Queue] Upcoming: ${upcoming.length ? upcoming.map((title, index) => `${index + 1}. ${title}`).join(' | ') : 'none'}`);
-  logger.info(`[Music Queue] Playing: ${queue?.isPlaying() ?? false}`);
-  logger.info(`[Music Queue] Paused: ${queue?.node.isPaused() ?? false}`);
-  logger.info(`[Music Queue] Repeat mode: ${queue?.repeatMode ?? 'none'}`);
-  logger.info(`[Music Queue] Dispatcher exists: ${Boolean(queue?.dispatcher)}`);
+  const { dispatcher } = queue;
+  const { audioPlayer } = dispatcher;
+  // A paused player never finishes a graceful stop, so /skip and /stop need a forced one.
+  dispatcher.end = () => {
+    audioPlayer.stop(audioPlayer.state.status !== AudioPlayerStatus.Playing);
+    dispatcher.dsp.destroy();
+  };
+  // The library leaves FFmpeg and the song file open when a song is cut short, so close them here.
+  const { ffmpeg } = queue.filters;
+  const openFFmpeg = ffmpeg.createStream.bind(ffmpeg);
+  const sources = new WeakMap();
+  ffmpeg.createStream = (input, options) => {
+    const transcoder = openFFmpeg(input, options);
+    sources.set(transcoder, { input, process: transcoder.process });
+    return transcoder;
+  };
+  const createResource = dispatcher.createStream.bind(dispatcher);
+  dispatcher.createStream = async (transcoder, options) => {
+    const resource = await createResource(transcoder, options);
+    const { input, process: ffmpegProcess } = sources.get(transcoder);
+    resource.playStream.once('close', () => {
+      // Closing mid-song breaks FFmpeg's pipes, which is expected and not a playback error.
+      transcoder.removeAllListeners('error');
+      transcoder.on('error', () => {});
+      input.destroy();
+      ffmpegProcess.kill();
+    });
+    return resource;
+  };
+  // Start without waiting for voice: the player pauses itself until a connection is ready.
+  dispatcher.playStream = async (resource = dispatcher.audioResource) => {
+    if (resource.ended) {
+      dispatcher.emit('finish', resource);
+      return;
+    }
+    try {
+      audioPlayer.play(resource);
+    } catch (error) {
+      dispatcher.emit('error', error);
+    }
+  };
+}
+
+// Moves playback to the current voice connection. The audio player keeps its song and position.
+function moveQueueToConnection(queue, connection, voiceChannel) {
+  const { dispatcher } = queue;
+  dispatcher.channel = voiceChannel;
+  if (dispatcher.voiceConnection === connection) return;
+  dispatcher.voiceConnection = connection;
+  connection.subscribe(dispatcher.audioPlayer);
+  logger.info('[Music] Playback moved to the new voice connection');
+}
+
+onVoiceReady((connection, voiceChannel) => {
+  const queue = getPlayer()?.nodes.get(voiceChannel.guild.id);
+  if (queue?.dispatcher) moveQueueToConnection(queue, connection, voiceChannel);
+});
+
+export function debugQueue(queue, label) {
+  if (!isMusicDebugEnabled()) return;
+
+  logger.info(`[Music Queue] ${label}; current=${queue?.currentTrack?.title ?? 'none'}; upcoming=${queue?.tracks.size ?? 0}; repeat=${queue?.repeatMode ?? 'none'}; status=${queue?.dispatcher?.status ?? 'none'}`);
+}
+
+export async function withQueueTask(queue, task) {
+  const entry = queue.tasksQueue.acquire();
+  await entry.getTask();
+  try {
+    if (queue.deleted) throw new LibraryError('Hàng chờ đã bị đóng. Hãy thử lại.');
+    return await task();
+  } finally {
+    queue.tasksQueue.release();
+  }
 }
 
 export async function getGuildQueue(guild, voiceChannel) {
   const player = getPlayer();
-  if (!player) {
-    throw new Error('❌ Music system chưa sẵn sàng.');
+  if (!player || !voiceChannel?.isVoiceBased()) {
+    throw new LibraryError('Bạn cần vào kênh thoại trước khi phát nhạc.');
   }
 
   let queue = player.nodes.get(guild.id);
@@ -118,151 +215,77 @@ export async function getGuildQueue(guild, voiceChannel) {
       leaveOnEnd: false,
       leaveOnStop: false,
       leaveOnEmpty: false,
+      pauseOnEmpty: false,
+      repeatMode: QueueRepeatMode.OFF,
+      maxSize: MAX_QUEUE_TRACKS,
+      maxHistorySize: 100,
+      onBeforeCreateStream: async (track) => openedStreams.get(track),
       metadata: { guildId: guild.id },
     });
+    managePlayback(queue);
   }
 
-  const currentConnection = getGuildVoiceConnection(guild.id);
-
-  if (!currentConnection) {
-    if (!voiceChannel || !voiceChannel.isVoiceBased()) {
-      throw new Error('❌ Bot chưa ở Voice Channel nào và bạn chưa ở trong channel nào.');
+  return withQueueTask(queue, async () => {
+    const connection = getGuildVoiceConnection(guild.id);
+    if (connection && connection.joinConfig.channelId !== voiceChannel.id) {
+      throw new LibraryError('Bạn cần ở cùng kênh thoại với bot.');
     }
 
-    await joinChannel(voiceChannel);
-    const joinedConnection = getGuildVoiceConnection(guild.id);
-    if (!joinedConnection) {
-      throw new Error('❌ Không thể kết nối Voice Channel của bạn.');
-    }
-
-    if (queue.dispatcher?.voiceConnection !== joinedConnection) {
-      if (isMusicDebugEnabled()) {
-        logger.info('[Music Dispatcher] Creating dispatcher');
-        logger.info(`[Music Dispatcher] Existing dispatcher: ${Boolean(queue.dispatcher)}`);
-        logger.info(`[Music Dispatcher] Voice connection status: ${joinedConnection.state.status}`);
-      }
-      queue.createDispatcher(joinedConnection);
+    if (!queue.dispatcher) {
+      await createDispatcher(queue, voiceChannel);
+    } else {
+      moveQueueToConnection(queue, await joinChannel(voiceChannel), voiceChannel);
     }
     attachDispatcherDiagnostics(queue);
-
     return queue;
-  }
-
-  if (voiceChannel && currentConnection.joinConfig.channelId !== voiceChannel.id) {
-    throw new Error('❌ Bạn cần ở cùng Voice Channel với bot.');
-  }
-
-  if (queue.dispatcher?.voiceConnection !== currentConnection) {
-    if (isMusicDebugEnabled()) {
-      logger.info('[Music Dispatcher] Creating dispatcher');
-      logger.info(`[Music Dispatcher] Existing dispatcher: ${Boolean(queue.dispatcher)}`);
-      logger.info(`[Music Dispatcher] Voice connection status: ${currentConnection.state.status}`);
-    }
-    queue.createDispatcher(currentConnection);
-    attachDispatcherDiagnostics(queue);
-  } else {
-    attachDispatcherDiagnostics(queue);
-  }
-
-  return queue;
+  });
 }
 
 export function getExistingGuildQueue(guildId, voiceChannel) {
-  const player = getPlayer();
-  if (!player) {
-    throw new Error('❌ Music system chưa sẵn sàng.');
-  }
+  const queue = getPlayer()?.nodes.get(guildId);
+  if (!queue?.channel) return null;
 
-  const queue = player.nodes.get(guildId);
-  if (!queue) {
-    return null;
+  if (queue.channel.id !== voiceChannel.id) {
+    throw new LibraryError('Bạn cần ở cùng kênh thoại với bot.');
   }
-
-  if (!queue.channel || queue.channel.id !== voiceChannel.id) {
-    throw new Error('❌ Bạn cần ở cùng Voice Channel với bot.');
-  }
-
   return queue;
 }
 
-export async function ensureQueuePlayback(queue) {
-  if (!queue) {
-    return false;
-  }
-
-  if (queue.isPlaying()) {
-    if (isMusicDebugEnabled()) {
-      logger.info('[Music Debug] Player already active; track stays queued');
+export async function enqueueTracks(queue, tracks) {
+  await withQueueTask(queue, async () => {
+    if (queue.tracks.size + tracks.length > MAX_QUEUE_TRACKS) {
+      throw new LibraryError(`Hàng chờ còn chỗ cho ${MAX_QUEUE_TRACKS - queue.tracks.size} bài. Hãy bớt bài đang chờ hoặc chọn playlist nhỏ hơn.`);
     }
-    return true;
-  }
-
-  if (queue.tracks.size === 0) {
-    if (isMusicDebugEnabled()) {
-      logger.info('[Music Debug] No queued track available to start');
-    }
-    return false;
-  }
-
-  if (isMusicDebugEnabled()) {
-    logger.info('[Music Debug] Queue not playing; starting next queued track');
-    logger.info('[Music Debug] Calling queue.node.play()');
-  }
-
-  await queue.node.play();
-
-  if (isMusicDebugEnabled()) {
-    logger.info('[Music Debug] queue.node.play() resolved');
-  }
-
-  return true;
+    queue.addTrack(tracks);
+    if (!queue.currentTrack && !queue.isPlaying()) startPlayback(queue);
+    debugQueue(queue, 'AFTER ADD');
+  });
 }
 
-export async function enqueueTrack(queue, track, queueExisted = true) {
-  const entry = queue.tasksQueue.acquire();
+export function resetQueueState(guildId) {
+  const queue = getPlayer()?.nodes.get(guildId);
+  if (!queue?.dispatcher || queue.deleted) return;
 
-  try {
-    await entry.getTask();
-    const currentTrackId = queue.currentTrack?.id;
-    const queuedTrackIds = queue.tracks.toArray().map((queuedTrack) => queuedTrack.id);
-    const isDuplicate = currentTrackId === track.id || queuedTrackIds.includes(track.id);
+  // Abandons a song that is still loading, which stop() alone would let start afterwards.
+  latestRequests.delete(queue);
+  queue.setRepeatMode(QueueRepeatMode.OFF);
+  queue.node.stop();
+  if (!queue.isPlaying()) queue.__current = null;
+}
 
-    if (isDuplicate) {
-      if (isMusicDebugEnabled()) {
-        logger.warn(`[Music Queue] Ignoring duplicate track: ${track.title}`);
-      }
-      return;
-    }
-
-    debugQueue(queue, 'BEFORE ADD', queueExisted);
-    queue.addTrack(track);
-    debugQueue(queue, 'AFTER ADD');
-
-    if (isMusicDebugEnabled()) {
-      logger.info(`[Music Queue] Current after add: ${queue.currentTrack?.title ?? 'none'}`);
-      logger.info(`[Music Queue] Upcoming after add: ${queue.tracks.size}`);
-    }
-
-    await ensureQueuePlayback(queue);
-    debugQueue(queue, 'AFTER PLAY CHECK');
-  } finally {
-    queue.tasksQueue.release();
-  }
+export function deleteQueue(guildId) {
+  getPlayer()?.nodes.get(guildId)?.delete();
 }
 
 export function toDisplayDuration(duration) {
-  if (typeof duration === 'number') {
+  if (typeof duration === 'number' && Number.isFinite(duration)) {
     const totalSeconds = Math.max(0, Math.floor(duration / 1000));
     const hours = Math.floor(totalSeconds / 3600);
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
-
-    if (hours > 0) {
-      return [hours, minutes, seconds].map((value) => String(value).padStart(2, '0')).join(':');
-    }
-
-    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    const units = hours > 0 ? [hours, minutes, seconds] : [minutes, seconds];
+    return units.map((value) => String(value).padStart(2, '0')).join(':');
   }
 
-  return duration ?? 'N/A';
+  return duration || 'N/A';
 }

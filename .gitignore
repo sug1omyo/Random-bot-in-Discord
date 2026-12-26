@@ -1,3 +1,6 @@
 node_modules/
 .env
 logs/
+music-library/
+data/pending-message-deletions.json
+data/now-playing-messages.json
