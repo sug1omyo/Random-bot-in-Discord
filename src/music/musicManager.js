@@ -4,6 +4,8 @@ import { GuildQueueEvent, QueueRepeatMode } from 'discord-player';
 import { getGuildVoiceConnection, joinChannel, onVoiceReady } from '../voice/voiceManager.js';
 import { getPlayer } from './player.js';
 import { LibraryError, MAX_QUEUE_TRACKS, openLibraryStream } from './localLibrary.js';
+import { forgetList, scheduleListSave } from './savedLists.js';
+import { appendToList, fileAsPlayed, isLoopingList, startNewList } from './trackList.js';
 import { isYouTubeReachable, openYouTubeStream } from './youtube.js';
 import { isMusicDebugEnabled, logger } from '../utils/logger.js';
 import {
@@ -64,7 +66,7 @@ function managePlayback(queue) {
       } catch (error) {
         if (!isLatest()) return;
         recordStreamError(queue.guild.id, 'Track stream', error, track.title);
-        // /seek and /previous load while a song is playing, which simply continues.
+        // /seek loads while the song is playing, which simply continues.
         if (queue.isPlaying()) throw error;
 
         if (!(error instanceof LibraryError)) failures += 1;
@@ -81,6 +83,8 @@ function managePlayback(queue) {
         stream.destroy();
         return;
       }
+      // The library ends the song silently when its download breaks off.
+      stream.on('error', (error) => recordStreamError(queue.guild.id, 'Track download', error, track.title));
       openedStreams.set(track, stream);
       await startTrack(track, { ...startOptions, queue: false });
       return;
@@ -159,6 +163,12 @@ async function createDispatcher(queue, voiceChannel) {
   };
   // Start without waiting for voice: the player pauses itself until a connection is ready.
   dispatcher.playStream = async (resource = dispatcher.audioResource) => {
+    if (resource.metadata !== queue.__current) {
+      // Another song was requested, or playback stopped, while this one was being prepared.
+      resource.playStream.destroy();
+      if (dispatcher.audioResource === resource) dispatcher.audioResource = null;
+      return;
+    }
     if (resource.ended) {
       dispatcher.emit('finish', resource);
       return;
@@ -200,6 +210,7 @@ export async function withQueueTask(queue, task) {
     return await task();
   } finally {
     queue.tasksQueue.release();
+    scheduleListSave(queue);
   }
 }
 
@@ -218,7 +229,7 @@ export async function getGuildQueue(guild, voiceChannel) {
       pauseOnEmpty: false,
       repeatMode: QueueRepeatMode.OFF,
       maxSize: MAX_QUEUE_TRACKS,
-      maxHistorySize: 100,
+      maxHistorySize: MAX_QUEUE_TRACKS,
       onBeforeCreateStream: async (track) => openedStreams.get(track),
       metadata: { guildId: guild.id },
     });
@@ -251,15 +262,55 @@ export function getExistingGuildQueue(guildId, voiceChannel) {
   return queue;
 }
 
-export async function enqueueTracks(queue, tracks) {
-  await withQueueTask(queue, async () => {
+// Resolves to true when the added tracks start right away instead of waiting in the queue. A new
+// list can start from a later song; the ones before it count as played. `replace` makes the tracks
+// a new list even while another one is playing.
+export async function enqueueTracks(queue, tracks, startIndex = 0, { replace = false } = {}) {
+  return withQueueTask(queue, async () => {
+    if (replace) {
+      queue.tracks.clear();
+      if (queue.currentTrack) cutCurrentTrack(queue);
+    }
     if (queue.tracks.size + tracks.length > MAX_QUEUE_TRACKS) {
       throw new LibraryError(`Hàng chờ còn chỗ cho ${MAX_QUEUE_TRACKS - queue.tracks.size} bài. Hãy bớt bài đang chờ hoặc chọn playlist nhỏ hơn.`);
     }
-    queue.addTrack(tracks);
-    if (!queue.currentTrack && !queue.isPlaying()) startPlayback(queue);
+    const startsNow = replace || (!queue.currentTrack && !queue.isPlaying());
+    const isNewList = startsNow && !queue.tracks.size;
+    if (isNewList) startNewList(queue);
+    appendToList(queue, tracks);
+    if (isNewList) fileAsPlayed(queue, queue.tracks.store.splice(0, startIndex));
+    if (startsNow) startPlayback(queue);
     debugQueue(queue, 'AFTER ADD');
+    return startsNow;
   });
+}
+
+function cutCurrentTrack(queue) {
+  if (queue.repeatMode === QueueRepeatMode.TRACK) queue.setRepeatMode(QueueRepeatMode.OFF);
+  const { currentTrack } = queue;
+  // During a transition discord-player does not choose the next song itself.
+  queue.setTransitioning(true);
+  queue.dispatcher.audioPlayer.stop(true);
+  queue.setTransitioning(false);
+  queue.__current = null;
+  return currentTrack;
+}
+
+// Skips `count` songs including the current one, and returns the song that starts instead.
+export function skipTracks(queue, count) {
+  const passed = queue.tracks.store.splice(0, count - 1);
+  fileAsPlayed(queue, [cutCurrentTrack(queue), ...passed]);
+  startPlayback(queue);
+  return queue.currentTrack;
+}
+
+export function playPrevious(queue) {
+  const previous = queue.history.tracks.dispatch() ?? (isLoopingList(queue) ? queue.tracks.store.pop() : null);
+  if (!previous) return null;
+  const current = cutCurrentTrack(queue);
+  queue.tracks.store.unshift(previous, ...(current ? [current] : []));
+  startPlayback(queue);
+  return previous;
 }
 
 export function resetQueueState(guildId) {
@@ -271,9 +322,11 @@ export function resetQueueState(guildId) {
   queue.setRepeatMode(QueueRepeatMode.OFF);
   queue.node.stop();
   if (!queue.isPlaying()) queue.__current = null;
+  void forgetList(guildId);
 }
 
 export function deleteQueue(guildId) {
+  void forgetList(guildId);
   getPlayer()?.nodes.get(guildId)?.delete();
 }
 

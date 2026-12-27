@@ -1,5 +1,6 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { getExistingGuildQueue, withQueueTask } from '../music/musicManager.js';
+import { clearWaiting, listTotal, moveWaiting, removeWaiting, trackNumber } from '../music/trackList.js';
 import { logMusicError } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -34,24 +35,23 @@ export async function execute(interaction) {
 }
 
 function editQueue(queue, options) {
-  const count = queue.tracks.size;
-  if (!count) return 'Hàng chờ đang trống.';
+  if (!queue.tracks.size) return 'Hàng chờ đang trống.';
 
   const action = options.getSubcommand();
   if (action === 'clear') {
-    queue.clear();
-    return `Đã xóa ${count} bài đang chờ.`;
+    return `Đã xóa ${clearWaiting(queue)} bài đang chờ.`;
   }
 
   const from = options.getInteger(action === 'remove' ? 'position' : 'from', true);
   const to = options.getInteger('to');
-  if (from > count || to > count) return `Hãy chọn số thứ tự từ 1 đến ${count} trong /queue.`;
+  const waiting = 'Hãy chọn số của bài đang chờ trong /queue'
+    + ` (danh sách có ${listTotal(queue)} bài, đang ở bài ${trackNumber(queue.currentTrack)}).`;
 
   if (action === 'remove') {
-    const track = queue.removeTrack(from - 1);
-    return `Đã xóa **${track.title}** khỏi hàng chờ.`;
+    const track = removeWaiting(queue, from);
+    return track ? `Đã xóa **${track.title}** khỏi hàng chờ.` : waiting;
   }
 
-  if (from !== to) queue.moveTrack(from - 1, to - 1);
-  return `Đã chuyển bài từ vị trí ${from} đến ${to}.`;
+  const track = moveWaiting(queue, from, to);
+  return track ? `Đã chuyển **${track.title}** từ vị trí ${from} đến ${to}.` : waiting;
 }

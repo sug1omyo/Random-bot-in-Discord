@@ -1,5 +1,6 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { debugQueue, getExistingGuildQueue, toDisplayDuration } from '../music/musicManager.js';
+import { listTotal, trackNumber } from '../music/trackList.js';
 import { isMusicDebugEnabled, logMusicError, logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -59,7 +60,7 @@ export async function execute(interaction) {
 
     const safeDuration = toDisplayDuration(track.duration ?? track.durationMS ?? 'N/A');
     await interaction.reply({
-      content: `🎵 Đang phát: **${track.title}**\n🎤 Tác giả: ${track.author || 'Unknown'}\n⏱️ Thời lượng: ${safeDuration}`,
+      content: `🎵 Đang phát: **${track.title}**\n🎤 Tác giả: ${track.author || 'Unknown'}\n⏱️ Thời lượng: ${safeDuration}\n🔢 Bài: ${trackNumber(track)}/${listTotal(queue)}`,
       flags: MessageFlags.Ephemeral,
     });
   } catch (error) {

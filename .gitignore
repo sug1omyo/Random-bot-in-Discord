@@ -4,3 +4,4 @@ logs/
 music-library/
 data/pending-message-deletions.json
 data/now-playing-messages.json
+data/saved-lists.json

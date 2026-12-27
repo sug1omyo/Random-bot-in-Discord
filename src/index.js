@@ -8,6 +8,7 @@ import { shutdownNowPlayingNotifier } from './music/nowPlayingNotifier.js';
 import { shutdownVoiceConnections } from './voice/voiceManager.js';
 import { shutdownAutoDelete } from './utils/autoDelete.js';
 import { stopPerformanceMonitor } from './utils/performanceMonitor.js';
+import { claimSingleInstance } from './utils/singleInstance.js';
 
 process.on('unhandledRejection', (reason) => {
   const error = reason instanceof Error ? reason : new Error(String(reason));
@@ -27,6 +28,11 @@ const token = process.env.DISCORD_TOKEN;
 
 if (!token?.trim()) {
   logger.error('[CONFIG ERROR] Missing DISCORD_TOKEN');
+  process.exit(1);
+}
+
+if (!await claimSingleInstance('bot')) {
+  logger.warn('Bot đang chạy ở cửa sổ khác hoặc chạy nền. Bấm stop-bot.cmd để tắt bản chạy nền trước.');
   process.exit(1);
 }
 

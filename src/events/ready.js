@@ -5,6 +5,8 @@ import { initializeTempRooms } from '../voice/tempRoomManager.js';
 import { getGuildVoiceConnection } from '../voice/voiceManager.js';
 import { getPlayer } from '../music/player.js';
 import { initializeNowPlayingNotifier } from '../music/nowPlayingNotifier.js';
+import { resumeSavedLists } from '../music/resumeLists.js';
+import { enableListSaving } from '../music/savedLists.js';
 import { initializeAutoDelete } from '../utils/autoDelete.js';
 import { initializePerformanceMonitor } from '../utils/performanceMonitor.js';
 
@@ -22,8 +24,10 @@ export async function execute(readyClient) {
     playerProvider: getPlayer,
     voiceConnectionProvider: getGuildVoiceConnection,
   });
+  const savedLists = await enableListSaving(getPlayer());
   await initializeNowPlayingNotifier(getPlayer(), readyClient);
   await initializeAutoDelete(readyClient);
   await initializeTempRooms(readyClient);
   await autoJoin(readyClient);
+  await resumeSavedLists(readyClient, savedLists);
 }

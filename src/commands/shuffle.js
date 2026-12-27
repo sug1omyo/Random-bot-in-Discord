@@ -1,5 +1,6 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { debugQueue, getExistingGuildQueue } from '../music/musicManager.js';
+import { debugQueue, getExistingGuildQueue, withQueueTask } from '../music/musicManager.js';
+import { shuffleWaiting } from '../music/trackList.js';
 import { logMusicError, logger } from '../utils/logger.js';
 
 export const data = new SlashCommandBuilder()
@@ -37,22 +38,16 @@ export async function execute(interaction) {
       return;
     }
 
-    const entry = queue.tasksQueue.acquire();
-    let queuedTrackCount;
-    try {
-      await entry.getTask();
-      queuedTrackCount = queue.tracks.size;
-      if (queue.deleted) throw new Error('Hàng chờ đã bị đóng.');
-      if (queuedTrackCount >= 2) {
+    const queuedTrackCount = await withQueueTask(queue, () => {
+      const count = queue.tracks.size;
+      if (count >= 2) {
         debugQueue(queue, 'BEFORE SHUFFLE');
-        queue.disableShuffle();
-        queue.tracks.shuffle();
-        logger.info(`[Music] Queue shuffled once: ${queuedTrackCount} tracks`);
+        shuffleWaiting(queue);
+        logger.info(`[Music] Queue shuffled once: ${count} tracks`);
         debugQueue(queue, 'AFTER SHUFFLE');
       }
-    } finally {
-      queue.tasksQueue.release();
-    }
+      return count;
+    });
 
     if (queuedTrackCount < 2) {
       await interaction.editReply('ℹ️ Cần ít nhất 2 bài đang chờ để xáo trộn.');

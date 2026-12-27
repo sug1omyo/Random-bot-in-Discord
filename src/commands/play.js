@@ -30,16 +30,27 @@ export async function execute(interaction) {
     const selection = await findTracks(query, getPlayer(), interaction.user);
     const queue = await getGuildQueue(interaction.guild, userChannel);
     setNowPlayingSessionChannel(interaction.guildId, interaction.channel);
-    await enqueueTracks(queue, selection.tracks);
+    queue.metadata.textChannelId = interaction.channelId;
+    // A link to one song of a playlist plays that song now, so it takes over from the current list.
+    const replace = Boolean(selection.playNow && (queue.currentTrack || queue.tracks.size));
+    const startIndex = selection.startIndex ?? 0;
+    const startsNow = await enqueueTracks(queue, selection.tracks, startIndex, { replace });
 
     const title = escapeMarkdown(selection.title.slice(0, 160));
     const missing = selection.skipped ? ` Bỏ qua ${selection.skipped} mục thiếu hoặc không hợp lệ.` : '';
+    const unavailable = selection.unavailable
+      ? ` Danh sách còn ${selection.unavailable} video đã bị xóa hoặc riêng tư nên không phát được.`
+      : '';
     const truncated = selection.truncated ? ' Playlist dài hơn nên chỉ lấy phần đầu.' : '';
+    const count = selection.tracks.length;
+    const firstTitle = escapeMarkdown(selection.tracks[startIndex].title.slice(0, 160));
+    const start = startsNow ? ` và phát từ bài **${startIndex + 1}/${count}**: **${firstTitle}**` : ' vào hàng chờ';
+    const replaced = replace ? ' Danh sách cũ đã được thay bằng danh sách này.' : '';
     const note = selection.note ? `\n${selection.note}` : '';
     await interaction.editReply({
       content: selection.isPlaylist
-        ? `📃 Đã thêm **${selection.tracks.length}** bài từ **${title}**.${missing}${truncated}`
-        : `🎵 Đã thêm **${selection.tracks[0].title}** vào hàng chờ.${note}`,
+        ? `📃 Đã thêm **${count}** bài từ **${title}**${start}.${replaced}${missing}${unavailable}${truncated}${note}`
+        : `${startsNow ? '▶️ Phát ngay' : '🎵 Đã thêm vào hàng chờ'}: **${selection.tracks[0].title}**${note}`,
       allowedMentions: { parse: [] },
     });
   } catch (error) {

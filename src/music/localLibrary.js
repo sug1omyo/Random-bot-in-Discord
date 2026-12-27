@@ -126,16 +126,20 @@ export async function findLibraryTracks(query, player, requestedBy) {
   }
 
   return {
-    tracks: tracks.map((file) => new Track(player, {
-      title: basename(file.name, extension(file.name)),
-      source: 'local',
-      metadata: { libraryFile: file.path },
-      requestedBy,
-    })),
+    tracks: tracks.map((file) => createLibraryTrack(player, requestedBy, file.path)),
     isPlaylist,
     title: path === root ? 'Thư viện nhạc' : basename(path),
     skipped,
   };
+}
+
+export function createLibraryTrack(player, requestedBy, path) {
+  return new Track(player, {
+    title: basename(path, extension(path)),
+    source: 'local',
+    metadata: { libraryFile: path },
+    requestedBy,
+  });
 }
 
 async function trackPath(track) {

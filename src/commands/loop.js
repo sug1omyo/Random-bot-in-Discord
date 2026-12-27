@@ -1,6 +1,7 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { QueueRepeatMode } from 'discord-player';
 import { getGuildQueue } from '../music/musicManager.js';
+import { setLoopMode } from '../music/trackList.js';
 import { refreshNowPlayingNotification } from '../music/nowPlayingNotifier.js';
 import { logMusicError } from '../utils/logger.js';
 
@@ -53,7 +54,7 @@ export async function execute(interaction) {
       throw new Error('❌ Chế độ lặp không hợp lệ.');
     }
 
-    queue.setRepeatMode(repeatMode);
+    setLoopMode(queue, repeatMode);
     await refreshNowPlayingNotification(queue);
     await interaction.reply({
       content: `🔁 Đã đặt chế độ lặp: **${modeValue}**`,

@@ -1,5 +1,6 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
-import { getExistingGuildQueue, withQueueTask } from '../music/musicManager.js';
+import { getExistingGuildQueue, playPrevious, withQueueTask } from '../music/musicManager.js';
+import { listTotal, trackNumber } from '../music/trackList.js';
 
 export const data = new SlashCommandBuilder()
   .setName('previous')
@@ -15,13 +16,13 @@ export async function execute(interaction) {
 
   try {
     const queue = getExistingGuildQueue(interaction.guildId, channel);
-    const message = queue ? await withQueueTask(queue, async () => {
-      if (!queue.history.tracks.size) return 'Chưa có bài trước đó để phát lại.';
-      if (queue.currentTrack && !queue.getCapacity()) return 'Hàng chờ đang đầy. Hãy xóa bớt một bài trước.';
-      await queue.history.previous();
-      return '⏮️ Phát lại bài trước đó.';
+    const message = queue ? await withQueueTask(queue, () => {
+      const track = playPrevious(queue);
+      return track
+        ? `⏮️ Phát lại bài **${trackNumber(track)}/${listTotal(queue)}**: **${track.title}**`
+        : 'Chưa có bài trước đó để phát lại.';
     }) : 'Chưa có bài trước đó để phát lại.';
-    await interaction.editReply(message);
+    await interaction.editReply({ content: message, allowedMentions: { parse: [] } });
   } catch (error) {
     await interaction.editReply(`❌ ${error.message || 'Không thể phát lại bài trước.'}`);
   }

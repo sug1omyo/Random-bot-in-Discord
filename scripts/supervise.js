@@ -1,20 +1,21 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { once } from 'node:events';
 import { closeSync, mkdirSync, openSync, renameSync, statSync, writeSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { claimSingleInstance, isInstanceRunning } from '../src/utils/singleInstance.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const logs = join(root, 'logs');
 const logPath = join(logs, 'bot.log');
-const shutdown = new AbortController();
+const maxLogBytes = 10 * 1024 * 1024;
 const minDelayMs = 10_000;
 const maxDelayMs = 5 * 60_000;
+const shutdown = new AbortController();
 let restartDelayMs = minDelayMs;
-let child;
+let log = null;
+let logBytes = 0;
+let child = null;
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
@@ -23,51 +24,72 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-// Two copies would log in as the same bot and answer every command twice. The pipe is released
-// automatically when this process ends, however it ends.
-if (process.platform === 'win32') {
-  const lock = createServer();
-  const name = createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0, 16);
-  lock.listen(`\\\\.\\pipe\\oicai-discord-bot-${name}`);
-  try {
-    await once(lock, 'listening');
-  } catch (error) {
-    if (error.code !== 'EADDRINUSE') throw error;
-    console.error('Bot is already running.');
-    process.exit(0);
+if (!await claimSingleInstance('supervisor')) {
+  console.error('Bot is already running in the background.');
+  process.exit(0);
+}
+
+function openLog() {
+  log = openSync(logPath, 'a');
+  logBytes = statSync(logPath).size;
+}
+
+// The bot can run for months, so the log is also rotated while it is running.
+function writeLog(data) {
+  if (logBytes + data.length > maxLogBytes) {
+    closeSync(log);
+    try {
+      renameSync(logPath, join(logs, 'bot.previous.log'));
+    } catch (error) {
+      if (error.code !== 'EPERM' && error.code !== 'EBUSY' && error.code !== 'EACCES') throw error;
+      // Another program has the log open. Keep appending and try again with the next line.
+    }
+    openLog();
   }
-  lock.unref();
+  logBytes += writeSync(log, data);
+}
+
+const writeNote = (text) => writeLog(Buffer.from(`[${new Date().toISOString()}] ${text}\n`));
+
+function runBot() {
+  child = spawn(process.execPath, ['src/index.js'], {
+    cwd: root,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', writeLog);
+  child.stderr.on('data', writeLog);
+  return new Promise((resolve) => {
+    child.once('error', (error) => resolve(error.message));
+    child.once('close', (code, signal) => resolve(signal || `exit ${code}`));
+  });
+}
+
+const pause = (milliseconds) => delay(milliseconds, undefined, { signal: shutdown.signal }).catch((error) => {
+  if (error.name !== 'AbortError') throw error;
+});
+
+// Lets `npm run dev` own the bot for as long as its window is open.
+async function waitForOtherBot() {
+  if (!await isInstanceRunning('bot')) return;
+  writeNote('Another bot is running; taking over when it stops');
+  while (!shutdown.signal.aborted && await isInstanceRunning('bot')) await pause(minDelayMs);
 }
 
 mkdirSync(logs, { recursive: true });
+openLog();
 
 while (!shutdown.signal.aborted) {
-  if (statSync(logPath, { throwIfNoEntry: false })?.size > 10 * 1024 * 1024) {
-    renameSync(logPath, join(logs, 'bot.previous.log'));
-  }
+  await waitForOtherBot();
+  if (shutdown.signal.aborted) break;
 
   const startedAt = Date.now();
-  const log = openSync(logPath, 'a');
-  try {
-    writeSync(log, `[${new Date().toISOString()}] Starting bot\n`);
-    child = spawn(process.execPath, ['src/index.js'], {
-      cwd: root,
-      windowsHide: true,
-      stdio: ['ignore', log, log],
-    });
-    const outcome = await new Promise((resolve) => {
-      child.once('error', (error) => resolve(error.message));
-      child.once('exit', (code, signal) => resolve(signal || `exit ${code}`));
-    });
-    writeSync(log, `[${new Date().toISOString()}] Bot stopped (${outcome})\n`);
-  } finally {
-    child = null;
-    closeSync(log);
-  }
+  writeNote('Starting bot');
+  const reason = await runBot();
+  child = null;
+  writeNote(`Bot stopped (${reason})`);
 
   // Back off when the bot keeps failing: Discord resets tokens that log in too often in a day.
   restartDelayMs = Date.now() - startedAt > maxDelayMs ? minDelayMs : Math.min(restartDelayMs * 2, maxDelayMs);
-  await delay(restartDelayMs, undefined, { signal: shutdown.signal }).catch((error) => {
-    if (error.name !== 'AbortError') throw error;
-  });
+  await pause(restartDelayMs);
 }
