@@ -1,9 +1,10 @@
-**This project is for personal use only. Please do not use it for commercial purposes.**
+**This project is for myself only. So... you know that xd.**
 
 # OiCai Discord Bot
 
 ## Setup
-
+Important: https://docs.discord.com/developers/bots/overview
+ - Go here to get the bot.... idk man
 1. Install Node.js 24, then run `npm ci`.
 2. Create `.env` from `.env.example` and fill in `DISCORD_TOKEN`, `CLIENT_ID` and `GUILD_ID`.
 3. To make the bot join a voice channel by itself, set `AUTO_JOIN=true` and `VOICE_CHANNEL_ID`.
