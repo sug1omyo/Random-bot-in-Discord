@@ -333,21 +333,14 @@ function logSample() {
     activeQueueMetrics.lastMissedFramesLogged = queueMetrics.missedFrames;
   }
 
+  const state = queueMetrics?.playing ? '▶' : queueMetrics?.paused ? '⏸' : '■';
+  const song = queueMetrics?.currentTrack
+    ? `${state} ${queueMetrics.currentTrack.slice(0, 40)} (còn ${queueMetrics.upcomingTracks})`
+    : `${state} không phát`;
   logger.info(
-    `[Performance] CPU=${formatMetric(sample.processCpuPercent)}% host (${formatMetric(sample.processSingleCoreCpuPercent)}% core) `
-    + `| System CPU=${formatMetric(sample.systemCpuPercent)}% `
-    + `| RSS=${formatMetric(sample.memory.rssMb)}MB `
-    + `| Heap=${formatMetric(sample.memory.heapUsedMb)}MB `
-    + `| EL-P99=${formatMetric(sample.eventLoop.p99Ms)}ms `
-    + `| Gateway=${formatMetric(sample.gatewayPingMs, 0)}ms `
-    + `| VoiceWS=${formatMetric(voice?.wsPingMs, 0)}ms `
-    + `| VoiceUDP=N/A | Voice Disconnects=${voiceCounters?.disconnectCount ?? 0} `
-    + `| Voice Reconnects=${voiceCounters?.reconnectCount ?? 0} `
-    + `| Audio=${audio} | Current=${queueMetrics?.currentTrack ?? 'none'} `
-    + `| Upcoming=${queueMetrics?.upcomingTracks ?? 0} | Repeat=${queueMetrics?.repeatMode ?? 'OFF'} `
-    + `| State=${queueMetrics?.playing ? 'Playing' : queueMetrics?.paused ? 'Paused' : 'Idle'} `
-    + `| MissedFrames=${queueMetrics?.missedFrames ?? 'N/A'} `
-    + `| Queue=${queueSize} | Exists=${Boolean(firstQueue)} | Dispatcher=${queueMetrics?.dispatcherExists ?? false}`,
+    `[Perf] CPU ${formatMetric(sample.processCpuPercent)}% | RAM ${formatMetric(sample.memory.rssMb, 0)}MB `
+    + `| lag ${formatMetric(sample.eventLoop.p99Ms, 0)}ms | voice ${formatMetric(voice?.wsPingMs, 0)}ms `
+    + `| gateway ${formatMetric(sample.gatewayPingMs, 0)}ms | ${song}`,
   );
 
   if ((sample.processCpuPercent ?? 0) > config.cpuWarnPercent) {
@@ -474,7 +467,7 @@ export function recordVoiceStateChange(guildId, oldStatus, newStatus, wasReady) 
   }
 
   if (oldStatus !== newStatus) {
-    logger.info(`[Voice Performance] State: ${newStatus}`);
+    logger.debug(`[Voice Performance] State: ${newStatus}`);
   }
 }
 
@@ -499,7 +492,7 @@ export function recordTrackStart(guildId, track) {
   metrics.hasPlayedTrack = activeDispatcher?.audioPlayer.state.status === 'playing';
   metrics.timeToFirstAudioEstimateMs = null;
   const durationMs = finiteOrNull(track?.durationMS);
-  logger.info(`[Track Performance] Track: ${metrics.trackTitle} | Duration: ${durationMs === null ? 'N/A' : `${durationMs}ms`}`);
+  logger.debug(`[Track Performance] Track: ${metrics.trackTitle} | Duration: ${durationMs === null ? 'N/A' : `${durationMs}ms`}`);
 }
 
 export function recordStreamError(guildId, component, error, trackTitle = null) {
@@ -546,7 +539,7 @@ function finishBuffering(guildId, metrics, now) {
 
   metrics.startupBufferingCount += 1;
   metrics.startupBufferingTotalMs += durationMs;
-  logger.info(`[Audio] Initial buffering: ${durationMs}ms`);
+  logger.debug(`[Audio] Initial buffering: ${durationMs}ms`);
   if (durationMs >= config.bufferingWarnMs) {
     logger.warn(`[Audio WARN] Initial buffering duration: ${durationMs}ms (guild ${guildId})`);
   }
@@ -595,7 +588,7 @@ export function observeQueueDispatcher(queue) {
         metrics.hasPlayedTrack = true;
         if (metrics.trackStartedAt !== null) {
           metrics.timeToFirstAudioEstimateMs = Math.max(0, now - metrics.trackStartedAt);
-          logger.info(`[Track Performance] Estimated time to first audio: ${metrics.timeToFirstAudioEstimateMs}ms`);
+          logger.debug(`[Track Performance] Estimated time to first audio: ${metrics.timeToFirstAudioEstimateMs}ms`);
         }
       }
       metrics.lastPlayingAt = now;
@@ -607,7 +600,7 @@ export function observeQueueDispatcher(queue) {
     if ('missedFrames' in newState && Number.isFinite(newState.missedFrames)) {
       metrics.missedFrames = newState.missedFrames;
     }
-    logger.info(`[Audio] ${oldState.status} -> ${newState.status}`);
+    logger.debug(`[Audio] ${oldState.status} -> ${newState.status}`);
   };
 
   const onError = (error) => recordStreamError(guildId, 'AudioPlayer', error);

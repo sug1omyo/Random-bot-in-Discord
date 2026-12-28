@@ -6,8 +6,17 @@ function timestamp() {
     + `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+const COLORS = { WARN: '\x1b[33m', ERROR: '\x1b[31m' };
+
 function write(level, message) {
-  console.log(`[${timestamp()}] [${level}] ${message}`);
+  // A terminal gets short colored lines; a redirected log keeps the date and level for later reading.
+  if (!process.stdout.isTTY) {
+    console.log(`[${timestamp()}] [${level}] ${message}`);
+    return;
+  }
+  const color = COLORS[level];
+  const line = `${timestamp().slice(11)} ${message}`;
+  console.log(color ? `${color}${line}\x1b[0m` : line);
 }
 
 export function isMusicDebugEnabled() {
@@ -23,6 +32,9 @@ export function logMusicError(context, error) {
 }
 
 export const logger = {
+  debug(message) {
+    if (isMusicDebugEnabled()) write('DEBUG', message);
+  },
   info(message) {
     write('INFO', message);
   },

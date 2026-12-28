@@ -80,7 +80,7 @@ function attachConnectionHandlers(connection, channel) {
   managedConnections.add(connection);
 
   connection.on('stateChange', (oldState, newState) => {
-    logger.info(`[Voice Debug] ${oldState.status} -> ${newState.status}`);
+    logger.debug(`[Voice Debug] ${oldState.status} -> ${newState.status}`);
     const wasPreviouslyReady = wasReady;
     recordVoiceStateChange(guildId, oldState.status, newState.status, wasPreviouslyReady);
 
@@ -117,7 +117,7 @@ function attachConnectionHandlers(connection, channel) {
     logger.error(`[Voice] Connection error: ${error.message}`);
   });
 
-  logger.info(`[Voice Debug] state: ${connection.state.status}`);
+  logger.debug(`[Voice Debug] state: ${connection.state.status}`);
 }
 
 async function createConnection(channel) {
