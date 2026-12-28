@@ -43,7 +43,7 @@ export async function execute(interaction) {
       : '';
     const truncated = selection.truncated ? ' Playlist dài hơn nên chỉ lấy phần đầu.' : '';
     const count = selection.tracks.length;
-    const firstTitle = escapeMarkdown(selection.tracks[startIndex].title.slice(0, 160));
+    const firstTitle = selection.tracks[startIndex].title;
     const start = startsNow ? ` và phát từ bài **${startIndex + 1}/${count}**: **${firstTitle}**` : ' vào hàng chờ';
     const replaced = replace ? ' Danh sách cũ đã được thay bằng danh sách này.' : '';
     const note = selection.note ? `\n${selection.note}` : '';

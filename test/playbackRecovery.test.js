@@ -246,11 +246,12 @@ test('/queue lists 20 songs from the current one in their original order', async
   await playList(40, 11);
   assert.equal(currentNumber(), 12);
   assert.deepEqual(lines(null), range(12, 31));
-  assert.deepEqual(lines(32), range(32, 40));
-  assert.deepEqual(lines(1), range(1, 20));
+  assert.deepEqual(lines(1), range(12, 31), 'from:1 is the playing song');
+  assert.deepEqual(lines(21), range(32, 40));
+  assert.match(buildQueueEmbeds(queue)[0].data.footer.text, /from:21/);
   assert.deepEqual(lines(null, 5), range(12, 16));
-  assert.deepEqual(lines(1, 300), range(1, 40));
-  assert.deepEqual(buildQueueEmbeds(queue, { from: 41 }), []);
+  assert.deepEqual(lines(1, 300), range(12, 40));
+  assert.deepEqual(buildQueueEmbeds(queue, { from: 30 }), []);
   assert.match(buildQueueEmbeds(queue)[0].data.title, /12\/40/);
 });
 
@@ -269,6 +270,7 @@ test('looping the list repeats all of it, and turning it off restores the order'
   await playList(40, 31);
   setLoopMode(queue, QueueRepeatMode.QUEUE);
   assert.deepEqual(waitingNumbers(), [...range(33, 40), ...range(1, 31)]);
+  assert.deepEqual(lines(null), [...range(32, 40), ...range(1, 11)]);
   assert.equal(trackNumber(skipTracks(queue, 10)), 2);
   assert.equal(trackNumber(playPrevious(queue)), 1);
   assert.equal(trackNumber(playPrevious(queue)), 40);

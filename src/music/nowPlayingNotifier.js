@@ -111,10 +111,12 @@ function getRequesterName(track) {
 }
 
 export function buildNowPlayingEmbed(queue, track, status = 'playing', config = getConfig()) {
-  const title = cleanText(track?.title || track?.cleanTitle, 256) || 'Unknown track';
+  // track.title already has its Markdown escaped, so escaping it again would show backslashes.
+  const title = cleanText(track?.raw?.title || track?.title, 256) || 'Unknown track';
   const artist = cleanText(track?.author, 128);
   const titleUrl = validWebUrl(track?.url);
-  const titleText = titleUrl ? `[${escapeMarkdown(title)}](<${titleUrl}>)` : `**${escapeMarkdown(title)}**`;
+  // Discord shows backslashes inside link text, so only keep the title from ending the link early.
+  const titleText = titleUrl ? `[${title.replaceAll('](', '] (')}](<${titleUrl}>)` : `**${escapeMarkdown(title)}**`;
   const embed = new EmbedBuilder()
     .setColor(status === 'paused' ? 0xfee75c : 0x57f287)
     .setTitle(status === 'paused' ? '⏸️ NOW PAUSED' : '🎵 NOW PLAYING')

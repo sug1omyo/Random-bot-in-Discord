@@ -1,7 +1,7 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { QueueRepeatMode } from 'discord-player';
 import { getExistingGuildQueue, toDisplayDuration } from '../music/musicManager.js';
-import { listTotal, trackNumber, wholeList } from '../music/trackList.js';
+import { listTotal, trackNumber } from '../music/trackList.js';
 import { logMusicError } from '../utils/logger.js';
 
 const DEFAULT_COUNT = 20;
@@ -25,7 +25,7 @@ export const data = new SlashCommandBuilder()
     .setMaxValue(MAX_COUNT))
   .addIntegerOption((option) => option
     .setName('from')
-    .setDescription('Xem từ bài số mấy (bỏ trống là từ bài đang phát)')
+    .setDescription('Đếm từ bài đang phát: 1 là bài đang phát, 21 là 20 bài sau đó')
     .setMinValue(1));
 
 function describeTrack(track, isCurrent) {
@@ -48,21 +48,22 @@ function splitLines(lines) {
   return [...parts, part];
 }
 
-// Returns one embed per message, or none when the list has no song with that number.
+const upcomingTracks = (queue) => [queue.currentTrack, ...queue.tracks.toArray()].filter(Boolean);
+
+// Lists songs in playing order. `from` counts from the playing song, which is 1. Returns one embed
+// per message, or none when fewer songs are left.
 export function buildQueueEmbeds(queue, { from = null, count = null } = {}) {
-  const list = wholeList(queue);
+  const list = upcomingTracks(queue);
   const current = queue.currentTrack;
   const total = listTotal(queue);
-  const firstNumber = from ?? trackNumber(current ?? queue.tracks.at(0));
-  const start = list.findIndex((track) => trackNumber(track) >= firstNumber);
-  if (start < 0) return [];
+  const start = (from ?? 1) - 1;
+  if (start >= list.length) return [];
 
   const end = start + (count ?? DEFAULT_COUNT);
   const shown = list.slice(start, end);
-  const lastNumber = trackNumber(shown.at(-1));
-  const footer = [`Bài ${trackNumber(shown[0])}–${lastNumber}`, `Còn ${queue.tracks.size} bài chờ`,
+  const footer = [`Bài ${trackNumber(shown[0])}–${trackNumber(shown.at(-1))}`, `Còn ${queue.tracks.size} bài chờ`,
     `Lặp: ${loopNames[queue.repeatMode] ?? 'tắt'}`];
-  if (end < list.length) footer.push(`Xem tiếp: /queue from:${lastNumber + 1}`);
+  if (end < list.length) footer.push(`Xem tiếp: /queue from:${end + 1}`);
 
   const embeds = splitLines(shown.map((track) => describeTrack(track, track === current)))
     .map((part) => new EmbedBuilder().setColor(0x5865f2).setDescription(part));
@@ -90,7 +91,7 @@ export async function execute(interaction) {
       count: interaction.options.getInteger('count'),
     });
     if (!firstEmbed) {
-      await interaction.editReply(`⚠️ Danh sách chỉ có **${listTotal(queue)}** bài.`);
+      await interaction.editReply(`⚠️ Tính từ bài đang phát chỉ còn **${upcomingTracks(queue).length}** bài.`);
       return;
     }
     await interaction.editReply({ embeds: [firstEmbed], allowedMentions: { parse: [] } });

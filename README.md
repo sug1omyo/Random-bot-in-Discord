@@ -28,7 +28,7 @@ Chép những file nhạc bạn có quyền sử dụng vào `music-library`. C�
 - `/play query:Tên thư mục` thêm các bài trong thư mục và thư mục con, theo thứ tự tên. Dùng `/play query:.` để thêm cả thư viện.
 - `/play query:Mix.m3u8` thêm các bài theo thứ tự của playlist. Dùng M3U hoặc M3U8 UTF-8, mỗi dòng là đường dẫn file tương đối với file playlist. Ví dụ, `Album/01.mp3`, mỗi đường dẫn một dòng.
 
-Danh sách có tối đa 5.000 bài mỗi máy chủ. Mỗi bài giữ nguyên số thứ tự khi phát, bỏ qua hoặc quay lại. `/queue` hiện 20 bài tính từ bài đang phát. Nhập `count` (tối đa 500) để xem nhiều hơn, và `from` để bắt đầu từ bài khác; danh sách dài được chia thành nhiều tin nhắn. Dùng các số này cho `/queue-edit`. Khi xóa, chuyển hoặc xáo trộn, số được đánh lại theo thứ tự phát mới.
+Danh sách có tối đa 5.000 bài mỗi máy chủ. Mỗi bài giữ nguyên số thứ tự khi phát, bỏ qua hoặc quay lại. `/queue` hiện 20 bài tính từ bài đang phát. Nhập `count` (tối đa 500) để xem nhiều hơn, và `from` để xem xa hơn, đếm từ bài đang phát (`from:1` là bài đang phát, `from:21` là 20 bài sau đó); danh sách dài được chia thành nhiều tin nhắn. Dùng các số này cho `/queue-edit`. Khi xóa, chuyển hoặc xáo trộn, số được đánh lại theo thứ tự phát mới.
 
 | Lệnh | Tác dụng |
 | --- | --- |
