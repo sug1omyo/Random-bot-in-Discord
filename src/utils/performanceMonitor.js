@@ -335,7 +335,7 @@ function logSample() {
 
   const state = queueMetrics?.playing ? '▶' : queueMetrics?.paused ? '⏸' : '■';
   const song = queueMetrics?.currentTrack
-    ? `${state} ${queueMetrics.currentTrack.slice(0, 40)} (còn ${queueMetrics.upcomingTracks})`
+    ? `${state} còn ${queueMetrics.upcomingTracks} bài`
     : `${state} không phát`;
   logger.info(
     `[Perf] CPU ${formatMetric(sample.processCpuPercent)}% | RAM ${formatMetric(sample.memory.rssMb, 0)}MB `

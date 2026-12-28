@@ -251,7 +251,7 @@ async function deleteTrackedMessage(record) {
       return 'unsafe';
     }
     await fetched.message.delete();
-    logger.info('[NowPlaying] Previous notification deleted');
+    logger.debug('[NowPlaying] Previous notification deleted');
     return 'deleted';
   } catch (error) {
     if (isNotFound(error)) {
@@ -400,7 +400,7 @@ async function sendTrackNotification(queue, track, status, version) {
     trackId: track.id,
   });
   await persistNotifications();
-  logger.info('[NowPlaying] Notification created');
+  logger.debug('[NowPlaying] Notification created');
 }
 
 function handlePlayerStart(queue, track) {
@@ -408,8 +408,8 @@ function handlePlayerStart(queue, track) {
   const version = (startVersions.get(guildId) ?? 0) + 1;
   startVersions.set(guildId, version);
   stoppedGuilds.delete(guildId);
-  const title = cleanText(track?.title || track?.cleanTitle, 120) || 'Unknown track';
-  logger.info(`[NowPlaying] Track started: ${sanitizeDiagnosticText(title)}`);
+  const title = cleanText(track?.raw?.title || track?.title, 256) || 'Unknown track';
+  logger.info(`[NowPlaying] ${sanitizeDiagnosticText(title)} (còn ${queue.tracks.size} bài)`);
 
   return serializeGuildOperation(guildId, async () => {
     if (
