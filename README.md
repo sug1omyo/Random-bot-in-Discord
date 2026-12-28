@@ -2,42 +2,42 @@
 
 # OiCai Discord Bot
 
-## Cài đặt
+## Setup
 
-1. Cài Node.js 24, rồi chạy `npm ci`.
-2. Tạo `.env` theo `.env.example`, điền `DISCORD_TOKEN`, `CLIENT_ID` và `GUILD_ID`.
-3. Muốn bot tự vào kênh thoại: đặt `AUTO_JOIN=true` và `VOICE_CHANNEL_ID`.
-4. Chạy `npm run deploy` để đăng ký lệnh, rồi `npm start`.
+1. Install Node.js 24, then run `npm ci`.
+2. Create `.env` from `.env.example` and fill in `DISCORD_TOKEN`, `CLIENT_ID` and `GUILD_ID`.
+3. To make the bot join a voice channel by itself, set `AUTO_JOIN=true` and `VOICE_CHANNEL_ID`.
+4. Run `npm run deploy` to register the commands, then `npm start`.
 
-## Chạy nền trên Windows
+## Running in the background on Windows
 
-- Bấm đúp `start-bot.cmd` để chạy, `stop-bot.cmd` để dừng.
-- Bot tự chạy khi đăng nhập Windows. Log nằm ở `logs/bot.log`.
-- Mỗi lúc chỉ chạy được một bot: dừng bản chạy nền trước khi dùng `npm run dev`.
+- Double-click `start-bot.cmd` to start the bot and `stop-bot.cmd` to stop it.
+- The bot then starts whenever you sign in to Windows. Logs are in `logs/bot.log`.
+- Only one bot can run at a time: stop the background one before using `npm run dev`.
 
-## Lệnh
+## Commands
 
-| Lệnh | Tác dụng |
+| Command | What it does |
 | --- | --- |
-| `/play query:...` | Phát link YouTube hoặc nhạc trong thư viện |
-| `/pause`, `/resume`, `/nowplaying` | Tạm dừng, tiếp tục, xem bài đang phát |
-| `/skip count:10`, `/previous` | Bỏ qua (mặc định 1 bài), quay lại |
-| `/seek seconds:90`, `/volume percent:50` | Tua, chỉnh âm lượng |
-| `/queue count: from:` | Xem hàng chờ; `from:1` là bài đang phát |
-| `/queue-edit remove`, `move`, `clear` | Xóa, đổi chỗ, dọn hàng chờ |
-| `/shuffle`, `/loop mode:track\|queue\|off` | Xáo trộn, lặp |
-| `/join`, `/stop`, `/leave` | Vào kênh, dừng nhạc, rời kênh |
-| `/avatar user:@Tên` | Xem avatar |
+| `/play query:...` | Play a YouTube link or music from the library |
+| `/pause`, `/resume`, `/nowplaying` | Pause, resume, show the current song |
+| `/skip count:10`, `/previous` | Skip ahead (1 song by default), go back |
+| `/seek seconds:90`, `/volume percent:50` | Seek, set the volume |
+| `/queue count: from:` | Show the queue; `from:1` is the current song |
+| `/queue-edit remove`, `move`, `clear` | Remove, reorder or clear waiting songs |
+| `/shuffle`, `/loop mode:track\|queue\|off` | Shuffle, loop |
+| `/join`, `/stop`, `/leave` | Join the channel, stop the music, leave the channel |
+| `/avatar user:@Name` | Show an avatar |
 
-## Nguồn nhạc
+## Music sources
 
-**YouTube:** nhận link video và playlist. Link video kèm `&list=` sẽ lấy cả playlist và phát từ bài đó. Không hỗ trợ mix tự tạo (`list=RD...`), livestream, video riêng tư hoặc giới hạn độ tuổi.
+**YouTube:** video and playlist links work. A video link with `&list=` loads the whole playlist and starts from that video. Auto-generated mixes (`list=RD...`), livestreams, private videos and age-restricted videos are not supported.
 
-**Thư viện:** chép file (MP3, WAV, FLAC, AAC, M4A, OGG, Opus) vào `music-library`, hoặc đặt `MUSIC_LIBRARY_DIR`. `/play` nhận tên bài, tên thư mục, file `.m3u`/`.m3u8`, hoặc `.` để phát tất cả.
+**Library:** put your files (MP3, WAV, FLAC, AAC, M4A, OGG, Opus) in `music-library`, or set `MUSIC_LIBRARY_DIR`. `/play` accepts a song name, a folder name, an `.m3u`/`.m3u8` file, or `.` for everything.
 
-Tối đa 5.000 bài mỗi máy chủ. Danh sách đang phát được lưu lại và tiếp tục khi bot khởi động lại; `/stop` và `/leave` sẽ xóa nó.
+Each server can queue up to 5,000 songs. The playing list is saved and continues after a restart; `/stop` and `/leave` delete it.
 
-## Lỗi thường gặp
+## Troubleshooting
 
-- Không phát được YouTube: chạy `npm update youtubei.js` rồi khởi động lại.
-- Cần log chi tiết: đặt `MUSIC_DEBUG=true`.
+- YouTube songs do not play: run `npm update youtubei.js`, then restart the bot.
+- For detailed logs, set `MUSIC_DEBUG=true`.
