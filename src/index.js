@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import os from 'node:os';
 import { Client, Collection, GatewayIntentBits } from 'discord.js';
 import { loadCommands } from './loaders/commandLoader.js';
 import { loadEvents } from './loaders/eventLoader.js';
@@ -34,6 +35,13 @@ if (!token?.trim()) {
 if (!await claimSingleInstance('bot')) {
   logger.warn('Bot đang chạy ở cửa sổ khác hoặc chạy nền. Bấm stop-bot.cmd để tắt bản chạy nền trước.');
   process.exit(1);
+}
+
+// Audio packets are due every 20ms, so Windows should wake the bot before ordinary programs.
+try {
+  os.setPriority(os.constants.priority.PRIORITY_HIGH);
+} catch (error) {
+  logger.warn(`[Process] Could not raise the priority: ${error.message}`);
 }
 
 const client = new Client({

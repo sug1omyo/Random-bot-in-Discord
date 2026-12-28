@@ -14,10 +14,12 @@ import {
   recordStreamError,
   sanitizeDiagnosticText,
 } from '../utils/performanceMonitor.js';
+import { watchAudioStalls } from '../utils/stallDetector.js';
 
 const MAX_OPEN_ATTEMPTS = 3;
 const MAX_FAILURES_IN_A_ROW = 5;
 const OFFLINE_CHECK_MS = 5_000;
+const SILENCE_FRAME = Buffer.from([0xf8, 0xff, 0xfe]);
 
 const loggedDispatchers = new WeakSet();
 const latestRequests = new WeakMap();
@@ -134,6 +136,7 @@ async function createDispatcher(queue, voiceChannel) {
 
   const { dispatcher } = queue;
   const { audioPlayer } = dispatcher;
+  watchAudioStalls(audioPlayer);
   // A paused player never finishes a graceful stop, so /skip and /stop need a forced one.
   dispatcher.end = () => {
     audioPlayer.stop(audioPlayer.state.status !== AudioPlayerStatus.Playing);
@@ -285,11 +288,19 @@ export async function enqueueTracks(queue, tracks, startIndex = 0, { replace = f
   });
 }
 
+// Discord asks for five silent packets before audio pauses. Without them the listener's app treats the
+// next song as late audio, so it stutters and then speeds up.
+function sendSilence({ audioPlayer, voiceConnection }) {
+  if (audioPlayer.state.status !== AudioPlayerStatus.Playing) return;
+  for (let frame = 0; frame < 5; frame += 1) voiceConnection?.playOpusPacket(SILENCE_FRAME);
+}
+
 function cutCurrentTrack(queue) {
   if (queue.repeatMode === QueueRepeatMode.TRACK) queue.setRepeatMode(QueueRepeatMode.OFF);
   const { currentTrack } = queue;
   // During a transition discord-player does not choose the next song itself.
   queue.setTransitioning(true);
+  sendSilence(queue.dispatcher);
   queue.dispatcher.audioPlayer.stop(true);
   queue.setTransitioning(false);
   queue.__current = null;
